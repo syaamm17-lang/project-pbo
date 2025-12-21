@@ -7,6 +7,7 @@ import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.sql.*;
 import java.sql.PreparedStatement;
+import java.text.SimpleDateFormat;
 
 /**
  *
@@ -27,7 +28,22 @@ public class databarang extends javax.swing.JFrame {
     DataKeTable dkt = new DataKeTable();
     // Kirim model tersebut agar bisa diisi data oleh class dkt
     dkt.tampilkanData(modelDariTabel);
+    
+   dkt.isiComboBarang(formpilihbarang); 
+    
+    // 2. Mengisi Tabel Riwayat Transaksi (jTable1)
+    DefaultTableModel modelRiwayat = (DefaultTableModel) jTable1.getModel();
+    dkt.riwayattransaksi(modelRiwayat);
+    
+    
     }
+    
+    
+    
+    
+    
+    
+    
     
     
 //    menampilkan data ke dalam tabel
@@ -35,6 +51,154 @@ public class databarang extends javax.swing.JFrame {
     // Komponen UI
     private JTable table;
     private DefaultTableModel model;
+    
+    
+    
+    
+    
+    
+    
+    
+    public void tampilkanLaporan(String periode, javax.swing.JLabel lblKeluar, javax.swing.JLabel lblMasuk, javax.swing.JTextArea topbarang) {
+    String filterTanggal = "";
+    
+    // Menentukan filter SQL berdasarkan pilihan ComboBox
+    switch (periode) {
+        case "Hari ini":
+            filterTanggal = "WHERE tanggal = CURDATE()";
+            break;
+        case "Minggu ini":
+            filterTanggal = "WHERE WEEK(tanggal) = WEEK(CURDATE()) AND YEAR(tanggal) = YEAR(CURDATE())";
+            break;
+        case "Bulan ini":
+            filterTanggal = "WHERE MONTH(tanggal) = MONTH(CURDATE()) AND YEAR(tanggal) = YEAR(CURDATE())";
+            break;
+         case "Tahun ini":
+        // Filter untuk mengambil semua data di tahun yang sama dengan tahun sekarang
+            filterTanggal = "WHERE YEAR(tanggal) = YEAR(CURDATE())";
+            break;
+        default:
+            filterTanggal = ""; // Semua periode
+    }
+
+    try (Connection conn = DriverManager.getConnection("jdbc:mysql://localhost:3306/test_db", "root", "root")) {
+        // 1. Hitung Total Barang Masuk & Keluar
+        String sqlStatistik = "SELECT jenis_transaksi, SUM(jumlah) as total FROM transaksi " + filterTanggal + " GROUP BY jenis_transaksi";
+        
+        lblMasuk.setText("0 unit");
+        lblKeluar.setText("0 unit");
+        
+        try (Statement stmt = conn.createStatement(); ResultSet rs = stmt.executeQuery(sqlStatistik)) {
+            while (rs.next()) {
+                String jenis = rs.getString("jenis_transaksi");
+                int total = rs.getInt("total");
+                if (jenis.equals("Barang Masuk")) lblMasuk.setText(total + " unit");
+                else if (jenis.equals("Barang Keluar")) lblKeluar.setText(total + " unit");
+            }
+        }
+
+        // 2. Cari Top 3 Barang Paling Sering Keluar
+        String sqlTop3 = "SELECT nama_barang, SUM(jumlah) as total_keluar FROM transaksi " +
+                         filterTanggal + " AND jenis_transaksi = 'Barang Keluar' " +
+                         "GROUP BY nama_barang ORDER BY total_keluar DESC LIMIT 3";
+        
+        topbarang.setText("");
+        try (Statement stmt = conn.createStatement(); ResultSet rs = stmt.executeQuery(sqlTop3)) {
+            int ranking = 1;
+            while (rs.next()) {
+                topbarang.append(ranking + ". " + rs.getString("nama_barang") + " (" + rs.getInt("total_keluar") + " unit)\n");
+                ranking++;
+            }
+            if (ranking == 1) topbarang.setText("Tidak ada data transaksi.");
+        }
+
+    } catch (SQLException e) {
+        System.out.println("Gagal memuat laporan: " + e.getMessage());
+    }
+}
+    
+    // Fungsi A: Mengisi JComboBox dengan Nama Barang dari database
+    // Fungsi untuk memuat daftar barang ke ComboBox
+    
+    
+    
+    
+    
+   public void riwayattransaksi(DefaultTableModel model) {
+    model.setRowCount(0);
+    // Mengambil data dari tabel transaksi urut berdasarkan ID terbaru
+    String sql = "SELECT tanggal, kode_barang, nama_barang, jenis_transaksi, jumlah, keterangan FROM transaksi ORDER BY id_transaksi DESC";
+    
+    try (Connection conn = DriverManager.getConnection("jdbc:mysql://localhost:3306/test_db", "root", "root");
+         Statement stmt = conn.createStatement();
+         ResultSet rs = stmt.executeQuery(sql)) {
+         
+        while (rs.next()) {
+            model.addRow(new Object[]{
+                rs.getString("tanggal"),
+                rs.getString("kode_barang"),
+                rs.getString("nama_barang"),
+                rs.getString("jenis_transaksi"),
+                rs.getInt("jumlah"),
+                rs.getString("keterangan")
+            });
+        }
+    } catch (SQLException e) {
+        System.out.println("Gagal memuat riwayat: " + e.getMessage());
+    }
+}
+    public void isiComboBarang(javax.swing.JComboBox combo) {
+    combo.removeAllItems();
+    combo.addItem("-- Pilih Barang --");
+    try (Connection conn = DriverManager.getConnection("jdbc:mysql://localhost:3306/test_db", "root", "root");
+         Statement stmt = conn.createStatement();
+         ResultSet rs = stmt.executeQuery("SELECT nama_barang FROM barang")) {
+        while (rs.next()) {
+            combo.addItem(rs.getString("nama_barang"));
+        }
+    } catch (SQLException e) {
+        System.out.println("Error load combo: " + e.getMessage());
+    }
+}
+
+// Fungsi utama Transaksi (Save Riwayat + Update Stok)
+    public void simpanTransaksi(String namaBarang, String jenis, int jml, String tgl, String ket) {
+    // Query INSERT menyertakan kode_barang menggunakan subquery dari tabel barang
+    String sqlInsert = "INSERT INTO transaksi (tanggal, kode_barang, nama_barang, jenis_transaksi, jumlah, keterangan) " +
+                       "VALUES (?, (SELECT kode_barang FROM barang WHERE nama_barang = ?), ?, ?, ?, ?)";
+    
+    // Logika pembaruan stok: bertambah (+) untuk Barang Masuk, berkurang (-) untuk Barang Keluar
+    String operator = jenis.equals("Barang Masuk") ? "+" : "-";
+    String sqlUpdateStok = "UPDATE barang SET jumlah_stok = jumlah_stok " + operator + " ? WHERE nama_barang = ?";
+
+    try (Connection conn = DriverManager.getConnection("jdbc:mysql://localhost:3306/test_db", "root", "root")) {
+        conn.setAutoCommit(false); // Memulai transaksi database
+
+        // 1. Simpan ke tabel transaksi
+        try (PreparedStatement psIn = conn.prepareStatement(sqlInsert)) {
+            psIn.setString(1, tgl);
+            psIn.setString(2, namaBarang); // Pencarian kode_barang via subquery
+            psIn.setString(3, namaBarang);
+            psIn.setString(4, jenis);
+            psIn.setInt(5, jml);
+            psIn.setString(6, ket);
+            psIn.executeUpdate();
+        }
+
+        // 2. Update Stok di tabel barang
+        try (PreparedStatement psUp = conn.prepareStatement(sqlUpdateStok)) {
+            psUp.setInt(1, jml);
+            psUp.setString(2, namaBarang);
+            psUp.executeUpdate();
+        }
+
+        conn.commit(); // Simpan perubahan secara permanen
+        JOptionPane.showMessageDialog(null, "Transaksi Berhasil Disimpan!");
+        
+    } catch (SQLException e) {
+        JOptionPane.showMessageDialog(null, "Gagal: " + e.getMessage());
+    }
+}
 
     public void tampilkanData(DefaultTableModel model) {
         // 1. Definisikan Header Kolom
@@ -89,7 +253,57 @@ public class databarang extends javax.swing.JFrame {
         JOptionPane.showMessageDialog(null, "Gagal Simpan ke Database: " + e.getMessage());
     }
 }
+    
+    public void hapusData(String kode) {
+    // SQL DELETE berdasarkan Primary Key (kode_barang)
+    String sql = "DELETE FROM barang WHERE kode_barang = ?";
+    String url = "jdbc:mysql://localhost:3306/test_db";
 
+    try (Connection conn = DriverManager.getConnection(url, "root", "root");
+         PreparedStatement pstmt = conn.prepareStatement(sql)) {
+
+        pstmt.setString(1, kode);
+        int rowsAffected = pstmt.executeUpdate();
+
+        if (rowsAffected > 0) {
+            javax.swing.JOptionPane.showMessageDialog(null, "Data " + kode + " Berhasil Dihapus!");
+        } else {
+            javax.swing.JOptionPane.showMessageDialog(null, "Kode tidak ditemukan di database.");
+        }
+
+    } catch (SQLException e) {
+        javax.swing.JOptionPane.showMessageDialog(null, "Error Database: " + e.getMessage());
+    }
+}
+
+    public void updateData(String kode, String nama, int stok, java.math.BigDecimal harga) {
+    // SQL untuk memperbarui data berdasarkan kode_barang
+    String sql = "UPDATE barang SET nama_barang=?, jumlah_stok=?, harga_satuan=? WHERE kode_barang=?";
+    String url = "jdbc:mysql://localhost:3306/test_db";
+
+    try (Connection conn = DriverManager.getConnection(url, "root", "root");
+         PreparedStatement pstmt = conn.prepareStatement(sql)) {
+
+        // Mengisi parameter tanda tanya (?)
+       
+        pstmt.setString(1, nama);
+        pstmt.setInt(2, stok);
+        pstmt.setBigDecimal(3, harga);
+        pstmt.setString(4, kode); // Kode sebagai kunci pencarian
+
+        int check = pstmt.executeUpdate();
+        
+        if (check > 0) {
+            JOptionPane.showMessageDialog(null, "Data Berhasil Diperbarui!");
+        } else {
+            JOptionPane.showMessageDialog(null, "Data Gagal Diperbarui (Kode tidak ditemukan)");
+        }
+
+    } catch (SQLException e) {
+        JOptionPane.showMessageDialog(null, "Error Database: " + e.getMessage());
+    }
+}
+    
 }
     
    
@@ -128,43 +342,41 @@ public class databarang extends javax.swing.JFrame {
         jScrollPane2 = new javax.swing.JScrollPane();
         jTable2 = new javax.swing.JTable();
         jPanel10 = new javax.swing.JPanel();
-        jTextField11 = new javax.swing.JTextField();
         jPanel2 = new javax.swing.JPanel();
         jPanel5 = new javax.swing.JPanel();
         jLabel2 = new javax.swing.JLabel();
         jLabel3 = new javax.swing.JLabel();
         jLabel4 = new javax.swing.JLabel();
         jLabel5 = new javax.swing.JLabel();
-        jTextField3 = new javax.swing.JTextField();
+        formjumlah = new javax.swing.JTextField();
         jLabel6 = new javax.swing.JLabel();
-        jButton4 = new javax.swing.JButton();
-        jComboBox2 = new javax.swing.JComboBox<>();
-        jComboBox3 = new javax.swing.JComboBox<>();
+        simpantransaksi = new javax.swing.JButton();
+        formjenistransaksi = new javax.swing.JComboBox<>();
+        formpilihbarang = new javax.swing.JComboBox<>();
         jLabel14 = new javax.swing.JLabel();
-        jTextField10 = new javax.swing.JTextField();
-        jDateChooser1 = new com.toedter.calendar.JDateChooser();
+        formketerangan = new javax.swing.JTextField();
+        formtanggal = new com.toedter.calendar.JDateChooser();
         jPanel6 = new javax.swing.JPanel();
         jLabel7 = new javax.swing.JLabel();
-        jScrollPane1 = new javax.swing.JScrollPane();
+        riwayattransaksi = new javax.swing.JScrollPane();
         jTable1 = new javax.swing.JTable();
         jPanel8 = new javax.swing.JPanel();
-        jTextField5 = new javax.swing.JTextField();
         jPanel4 = new javax.swing.JPanel();
         jPanel11 = new javax.swing.JPanel();
         jLabel15 = new javax.swing.JLabel();
         jLabel16 = new javax.swing.JLabel();
-        jComboBox1 = new javax.swing.JComboBox<>();
-        jButton1 = new javax.swing.JButton();
+        periode = new javax.swing.JComboBox<>();
         jPanel12 = new javax.swing.JPanel();
         jLabel17 = new javax.swing.JLabel();
-        jLabel20 = new javax.swing.JLabel();
+        totalbarangkeluar = new javax.swing.JLabel();
         jPanel15 = new javax.swing.JPanel();
         jLabel18 = new javax.swing.JLabel();
-        jLabel19 = new javax.swing.JLabel();
+        totalbarangmasuk = new javax.swing.JLabel();
         jPanel17 = new javax.swing.JPanel();
-        jLabel21 = new javax.swing.JLabel();
+        topbarang_txt = new javax.swing.JLabel();
+        jScrollPane1 = new javax.swing.JScrollPane();
+        topbarang = new javax.swing.JTextArea();
         jPanel16 = new javax.swing.JPanel();
-        jTextField12 = new javax.swing.JTextField();
 
         jMenuItem1.setText("jMenuItem1");
 
@@ -175,7 +387,7 @@ public class databarang extends javax.swing.JFrame {
 
         jLabel1.setFont(new java.awt.Font("Segoe UI Variable", 1, 23)); // NOI18N
         jLabel1.setForeground(new java.awt.Color(255, 255, 255));
-        jLabel1.setText("SISTEM MANAJEMEN INVENTARIS BARANG UCUP TECH");
+        jLabel1.setText("SISTEM MANAJEMEN INVENTARIS BARANG ");
 
         javax.swing.GroupLayout jPanel1Layout = new javax.swing.GroupLayout(jPanel1);
         jPanel1.setLayout(jPanel1Layout);
@@ -240,6 +452,7 @@ public class databarang extends javax.swing.JFrame {
         jButton6.setForeground(new java.awt.Color(255, 255, 255));
         jButton6.setText("Update");
         jButton6.setBorder(javax.swing.BorderFactory.createBevelBorder(javax.swing.border.BevelBorder.RAISED));
+        jButton6.addActionListener(this::jButton6ActionPerformed);
 
         jButton7.setBackground(new java.awt.Color(255, 0, 0));
         jButton7.setFont(new java.awt.Font("Segoe UI", 1, 12)); // NOI18N
@@ -253,6 +466,7 @@ public class databarang extends javax.swing.JFrame {
         jButton8.setForeground(new java.awt.Color(255, 255, 255));
         jButton8.setText("Bersih");
         jButton8.setBorder(javax.swing.BorderFactory.createBevelBorder(javax.swing.border.BevelBorder.RAISED));
+        jButton8.addActionListener(this::jButton8ActionPerformed);
 
         formnamabarang.setDisabledTextColor(new java.awt.Color(0, 102, 204));
         formnamabarang.addActionListener(this::formnamabarangActionPerformed);
@@ -338,6 +552,11 @@ public class databarang extends javax.swing.JFrame {
         jScrollPane2.setBackground(new java.awt.Color(255, 255, 255));
         jScrollPane2.setBorder(javax.swing.BorderFactory.createLineBorder(new java.awt.Color(153, 153, 153), 2));
         jScrollPane2.setForeground(new java.awt.Color(255, 255, 255));
+        jScrollPane2.addMouseListener(new java.awt.event.MouseAdapter() {
+            public void mouseClicked(java.awt.event.MouseEvent evt) {
+                jScrollPane2MouseClicked(evt);
+            }
+        });
 
         jTable2.setBackground(new java.awt.Color(204, 204, 204));
         jTable2.setModel(new javax.swing.table.DefaultTableModel(
@@ -352,6 +571,11 @@ public class databarang extends javax.swing.JFrame {
                 "Kode Barang", "Nama Barang", "Stok", "Harga Satuan"
             }
         ));
+        jTable2.addMouseListener(new java.awt.event.MouseAdapter() {
+            public void mouseClicked(java.awt.event.MouseEvent evt) {
+                jTable2MouseClicked(evt);
+            }
+        });
         jScrollPane2.setViewportView(jTable2);
 
         javax.swing.GroupLayout jPanel9Layout = new javax.swing.GroupLayout(jPanel9);
@@ -381,24 +605,15 @@ public class databarang extends javax.swing.JFrame {
         jPanel10.setBackground(new java.awt.Color(0, 86, 86));
         jPanel10.setBorder(javax.swing.BorderFactory.createLineBorder(new java.awt.Color(153, 153, 153), 2));
 
-        jTextField11.setFont(new java.awt.Font("Monospaced", 1, 12)); // NOI18N
-        jTextField11.setText("Total Nilai Inventaris :");
-
         javax.swing.GroupLayout jPanel10Layout = new javax.swing.GroupLayout(jPanel10);
         jPanel10.setLayout(jPanel10Layout);
         jPanel10Layout.setHorizontalGroup(
             jPanel10Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
-            .addGroup(javax.swing.GroupLayout.Alignment.TRAILING, jPanel10Layout.createSequentialGroup()
-                .addContainerGap(483, Short.MAX_VALUE)
-                .addComponent(jTextField11, javax.swing.GroupLayout.PREFERRED_SIZE, 450, javax.swing.GroupLayout.PREFERRED_SIZE)
-                .addGap(57, 57, 57))
+            .addGap(0, 990, Short.MAX_VALUE)
         );
         jPanel10Layout.setVerticalGroup(
             jPanel10Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
-            .addGroup(javax.swing.GroupLayout.Alignment.TRAILING, jPanel10Layout.createSequentialGroup()
-                .addContainerGap(26, Short.MAX_VALUE)
-                .addComponent(jTextField11, javax.swing.GroupLayout.PREFERRED_SIZE, 35, javax.swing.GroupLayout.PREFERRED_SIZE)
-                .addGap(24, 24, 24))
+            .addGap(0, 85, Short.MAX_VALUE)
         );
 
         javax.swing.GroupLayout jPanel3Layout = new javax.swing.GroupLayout(jPanel3);
@@ -456,16 +671,17 @@ public class databarang extends javax.swing.JFrame {
         jLabel6.setForeground(new java.awt.Color(255, 255, 255));
         jLabel6.setText("Tanggal :");
 
-        jButton4.setBackground(new java.awt.Color(0, 30, 68));
-        jButton4.setFont(new java.awt.Font("Segoe UI", 1, 12)); // NOI18N
-        jButton4.setForeground(new java.awt.Color(255, 255, 255));
-        jButton4.setText("Simpan Transaksi");
+        simpantransaksi.setBackground(new java.awt.Color(0, 30, 68));
+        simpantransaksi.setFont(new java.awt.Font("Segoe UI", 1, 12)); // NOI18N
+        simpantransaksi.setForeground(new java.awt.Color(255, 255, 255));
+        simpantransaksi.setText("Simpan Transaksi");
+        simpantransaksi.addActionListener(this::simpantransaksiActionPerformed);
 
-        jComboBox2.setModel(new javax.swing.DefaultComboBoxModel<>(new String[] { "Barang Masuk", "Barang Keluar" }));
-        jComboBox2.addActionListener(this::jComboBox2ActionPerformed);
+        formjenistransaksi.setModel(new javax.swing.DefaultComboBoxModel<>(new String[] { "Barang Masuk", "Barang Keluar" }));
+        formjenistransaksi.addActionListener(this::formjenistransaksiActionPerformed);
 
-        jComboBox3.setModel(new javax.swing.DefaultComboBoxModel<>(new String[] { "-- Pilih Barang --", "Item 1", "Item 2", "Item 3" }));
-        jComboBox3.addActionListener(this::jComboBox3ActionPerformed);
+        formpilihbarang.setModel(new javax.swing.DefaultComboBoxModel<>(new String[] { "-- Pilih Barang --", "Item 1", "Item 2", "Item 3" }));
+        formpilihbarang.addActionListener(this::formpilihbarangActionPerformed);
 
         jLabel14.setFont(new java.awt.Font("Segoe UI Semibold", 0, 12)); // NOI18N
         jLabel14.setForeground(new java.awt.Color(255, 255, 255));
@@ -483,17 +699,17 @@ public class databarang extends javax.swing.JFrame {
                     .addGroup(jPanel5Layout.createSequentialGroup()
                         .addGap(14, 14, 14)
                         .addGroup(jPanel5Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.TRAILING, false)
-                            .addComponent(jTextField10, javax.swing.GroupLayout.DEFAULT_SIZE, 239, Short.MAX_VALUE)
+                            .addComponent(formketerangan, javax.swing.GroupLayout.DEFAULT_SIZE, 239, Short.MAX_VALUE)
                             .addComponent(jLabel14, javax.swing.GroupLayout.Alignment.LEADING, javax.swing.GroupLayout.PREFERRED_SIZE, 113, javax.swing.GroupLayout.PREFERRED_SIZE)
                             .addComponent(jLabel3, javax.swing.GroupLayout.Alignment.LEADING)
                             .addComponent(jLabel4, javax.swing.GroupLayout.Alignment.LEADING, javax.swing.GroupLayout.PREFERRED_SIZE, 113, javax.swing.GroupLayout.PREFERRED_SIZE)
                             .addComponent(jLabel5, javax.swing.GroupLayout.Alignment.LEADING, javax.swing.GroupLayout.PREFERRED_SIZE, 113, javax.swing.GroupLayout.PREFERRED_SIZE)
-                            .addComponent(jTextField3, javax.swing.GroupLayout.Alignment.LEADING, javax.swing.GroupLayout.DEFAULT_SIZE, 239, Short.MAX_VALUE)
+                            .addComponent(formjumlah, javax.swing.GroupLayout.Alignment.LEADING, javax.swing.GroupLayout.DEFAULT_SIZE, 239, Short.MAX_VALUE)
                             .addComponent(jLabel6, javax.swing.GroupLayout.Alignment.LEADING, javax.swing.GroupLayout.PREFERRED_SIZE, 113, javax.swing.GroupLayout.PREFERRED_SIZE)
-                            .addComponent(jComboBox2, javax.swing.GroupLayout.Alignment.LEADING, 0, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
-                            .addComponent(jComboBox3, javax.swing.GroupLayout.Alignment.LEADING, 0, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
-                            .addComponent(jButton4, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
-                            .addComponent(jDateChooser1, javax.swing.GroupLayout.Alignment.LEADING, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE))))
+                            .addComponent(formjenistransaksi, javax.swing.GroupLayout.Alignment.LEADING, 0, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
+                            .addComponent(formpilihbarang, javax.swing.GroupLayout.Alignment.LEADING, 0, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
+                            .addComponent(simpantransaksi, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
+                            .addComponent(formtanggal, javax.swing.GroupLayout.Alignment.LEADING, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE))))
                 .addContainerGap(21, Short.MAX_VALUE))
         );
         jPanel5Layout.setVerticalGroup(
@@ -504,25 +720,25 @@ public class databarang extends javax.swing.JFrame {
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.UNRELATED)
                 .addComponent(jLabel3)
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                .addComponent(jComboBox3, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addComponent(formpilihbarang, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE)
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.UNRELATED)
                 .addComponent(jLabel4)
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                .addComponent(jComboBox2, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addComponent(formjenistransaksi, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE)
                 .addGap(12, 12, 12)
                 .addComponent(jLabel5)
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                .addComponent(jTextField3, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addComponent(formjumlah, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE)
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.UNRELATED)
                 .addComponent(jLabel6)
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                .addComponent(jDateChooser1, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addComponent(formtanggal, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE)
                 .addGap(12, 12, 12)
                 .addComponent(jLabel14)
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                .addComponent(jTextField10, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addComponent(formketerangan, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE)
                 .addGap(18, 18, 18)
-                .addComponent(jButton4, javax.swing.GroupLayout.DEFAULT_SIZE, 43, Short.MAX_VALUE)
+                .addComponent(simpantransaksi, javax.swing.GroupLayout.DEFAULT_SIZE, 43, Short.MAX_VALUE)
                 .addGap(14, 14, 14))
         );
 
@@ -533,9 +749,9 @@ public class databarang extends javax.swing.JFrame {
         jLabel7.setForeground(new java.awt.Color(255, 255, 255));
         jLabel7.setText("Riwayat Transaksi");
 
-        jScrollPane1.setBackground(new java.awt.Color(255, 255, 255));
-        jScrollPane1.setBorder(javax.swing.BorderFactory.createLineBorder(new java.awt.Color(153, 153, 153), 2));
-        jScrollPane1.setForeground(new java.awt.Color(255, 255, 255));
+        riwayattransaksi.setBackground(new java.awt.Color(255, 255, 255));
+        riwayattransaksi.setBorder(javax.swing.BorderFactory.createLineBorder(new java.awt.Color(153, 153, 153), 2));
+        riwayattransaksi.setForeground(new java.awt.Color(255, 255, 255));
 
         jTable1.setModel(new javax.swing.table.DefaultTableModel(
             new Object [][] {
@@ -546,10 +762,17 @@ public class databarang extends javax.swing.JFrame {
                 {null, null, null, null, null, null}
             },
             new String [] {
-                "Tanggal", "Kode", "Nama Barang", "Jenis", "Jumlah", "Keterangan"
+                "tanggal", "kode barang", "nama barang", "jenis", "jumlah", "keterangan"
             }
         ));
-        jScrollPane1.setViewportView(jTable1);
+        riwayattransaksi.setViewportView(jTable1);
+        if (jTable1.getColumnModel().getColumnCount() > 0) {
+            jTable1.getColumnModel().getColumn(0).setHeaderValue("tanggal");
+            jTable1.getColumnModel().getColumn(1).setHeaderValue("kode barang");
+            jTable1.getColumnModel().getColumn(2).setHeaderValue("nama barang");
+            jTable1.getColumnModel().getColumn(4).setHeaderValue("jumlah");
+            jTable1.getColumnModel().getColumn(5).setHeaderValue("keterangan");
+        }
 
         javax.swing.GroupLayout jPanel6Layout = new javax.swing.GroupLayout(jPanel6);
         jPanel6.setLayout(jPanel6Layout);
@@ -559,7 +782,7 @@ public class databarang extends javax.swing.JFrame {
                 .addGroup(jPanel6Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
                     .addGroup(jPanel6Layout.createSequentialGroup()
                         .addGap(15, 15, 15)
-                        .addComponent(jScrollPane1, javax.swing.GroupLayout.PREFERRED_SIZE, 665, javax.swing.GroupLayout.PREFERRED_SIZE))
+                        .addComponent(riwayattransaksi, javax.swing.GroupLayout.PREFERRED_SIZE, 665, javax.swing.GroupLayout.PREFERRED_SIZE))
                     .addGroup(jPanel6Layout.createSequentialGroup()
                         .addGap(26, 26, 26)
                         .addComponent(jLabel7)))
@@ -571,31 +794,22 @@ public class databarang extends javax.swing.JFrame {
                 .addGap(11, 11, 11)
                 .addComponent(jLabel7)
                 .addGap(18, 18, 18)
-                .addComponent(jScrollPane1, javax.swing.GroupLayout.PREFERRED_SIZE, 420, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addComponent(riwayattransaksi, javax.swing.GroupLayout.PREFERRED_SIZE, 420, javax.swing.GroupLayout.PREFERRED_SIZE)
                 .addContainerGap(14, Short.MAX_VALUE))
         );
 
         jPanel8.setBackground(new java.awt.Color(0, 84, 84));
         jPanel8.setBorder(javax.swing.BorderFactory.createLineBorder(new java.awt.Color(153, 153, 153), 2));
 
-        jTextField5.setFont(new java.awt.Font("Monospaced", 1, 12)); // NOI18N
-        jTextField5.setText("Total Nilai Inventaris :");
-
         javax.swing.GroupLayout jPanel8Layout = new javax.swing.GroupLayout(jPanel8);
         jPanel8.setLayout(jPanel8Layout);
         jPanel8Layout.setHorizontalGroup(
             jPanel8Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
-            .addGroup(javax.swing.GroupLayout.Alignment.TRAILING, jPanel8Layout.createSequentialGroup()
-                .addContainerGap(480, Short.MAX_VALUE)
-                .addComponent(jTextField5, javax.swing.GroupLayout.PREFERRED_SIZE, 450, javax.swing.GroupLayout.PREFERRED_SIZE)
-                .addGap(57, 57, 57))
+            .addGap(0, 987, Short.MAX_VALUE)
         );
         jPanel8Layout.setVerticalGroup(
             jPanel8Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
-            .addGroup(javax.swing.GroupLayout.Alignment.TRAILING, jPanel8Layout.createSequentialGroup()
-                .addContainerGap(26, Short.MAX_VALUE)
-                .addComponent(jTextField5, javax.swing.GroupLayout.PREFERRED_SIZE, 35, javax.swing.GroupLayout.PREFERRED_SIZE)
-                .addGap(24, 24, 24))
+            .addGap(0, 85, Short.MAX_VALUE)
         );
 
         javax.swing.GroupLayout jPanel2Layout = new javax.swing.GroupLayout(jPanel2);
@@ -639,11 +853,8 @@ public class databarang extends javax.swing.JFrame {
         jLabel16.setForeground(new java.awt.Color(255, 255, 255));
         jLabel16.setText("Periode:");
 
-        jComboBox1.setModel(new javax.swing.DefaultComboBoxModel<>(new String[] { "Hari ini", "Minggu ini", "Bulan ini", "Tahun ini" }));
-
-        jButton1.setText("Refresh");
-        jButton1.setMaximumSize(new java.awt.Dimension(75, 30));
-        jButton1.addActionListener(this::jButton1ActionPerformed);
+        periode.setModel(new javax.swing.DefaultComboBoxModel<>(new String[] { "Hari ini", "Minggu ini", "Bulan ini", "Tahun ini" }));
+        periode.addActionListener(this::periodeActionPerformed);
 
         jPanel12.setBackground(new java.awt.Color(255, 255, 255));
         jPanel12.setBorder(javax.swing.BorderFactory.createLineBorder(new java.awt.Color(153, 153, 153), 2));
@@ -651,9 +862,9 @@ public class databarang extends javax.swing.JFrame {
         jLabel17.setFont(new java.awt.Font("Segoe UI Semibold", 0, 13)); // NOI18N
         jLabel17.setText("Total Barang Keluar");
 
-        jLabel20.setFont(new java.awt.Font("Segoe UI Semibold", 1, 24)); // NOI18N
-        jLabel20.setForeground(new java.awt.Color(255, 0, 0));
-        jLabel20.setText("0 unit");
+        totalbarangkeluar.setFont(new java.awt.Font("Segoe UI Semibold", 1, 24)); // NOI18N
+        totalbarangkeluar.setForeground(new java.awt.Color(255, 0, 0));
+        totalbarangkeluar.setText("0 unit");
 
         javax.swing.GroupLayout jPanel12Layout = new javax.swing.GroupLayout(jPanel12);
         jPanel12.setLayout(jPanel12Layout);
@@ -666,8 +877,8 @@ public class databarang extends javax.swing.JFrame {
                         .addComponent(jLabel17))
                     .addGroup(jPanel12Layout.createSequentialGroup()
                         .addGap(180, 180, 180)
-                        .addComponent(jLabel20, javax.swing.GroupLayout.PREFERRED_SIZE, 63, javax.swing.GroupLayout.PREFERRED_SIZE)))
-                .addContainerGap(213, Short.MAX_VALUE))
+                        .addComponent(totalbarangkeluar, javax.swing.GroupLayout.PREFERRED_SIZE, 90, javax.swing.GroupLayout.PREFERRED_SIZE)))
+                .addContainerGap(186, Short.MAX_VALUE))
         );
         jPanel12Layout.setVerticalGroup(
             jPanel12Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
@@ -675,7 +886,7 @@ public class databarang extends javax.swing.JFrame {
                 .addContainerGap()
                 .addComponent(jLabel17)
                 .addGap(28, 28, 28)
-                .addComponent(jLabel20)
+                .addComponent(totalbarangkeluar)
                 .addContainerGap(javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE))
         );
 
@@ -685,9 +896,9 @@ public class databarang extends javax.swing.JFrame {
         jLabel18.setFont(new java.awt.Font("Segoe UI Semibold", 0, 13)); // NOI18N
         jLabel18.setText("Total Barang Masuk");
 
-        jLabel19.setFont(new java.awt.Font("Segoe UI Semibold", 1, 24)); // NOI18N
-        jLabel19.setForeground(new java.awt.Color(0, 204, 51));
-        jLabel19.setText("0 unit");
+        totalbarangmasuk.setFont(new java.awt.Font("Segoe UI Semibold", 1, 24)); // NOI18N
+        totalbarangmasuk.setForeground(new java.awt.Color(0, 204, 51));
+        totalbarangmasuk.setText("0 unit");
 
         javax.swing.GroupLayout jPanel15Layout = new javax.swing.GroupLayout(jPanel15);
         jPanel15.setLayout(jPanel15Layout);
@@ -696,11 +907,11 @@ public class databarang extends javax.swing.JFrame {
             .addGroup(jPanel15Layout.createSequentialGroup()
                 .addGap(15, 15, 15)
                 .addComponent(jLabel18)
-                .addContainerGap(javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE))
+                .addContainerGap(330, Short.MAX_VALUE))
             .addGroup(javax.swing.GroupLayout.Alignment.TRAILING, jPanel15Layout.createSequentialGroup()
-                .addContainerGap(213, Short.MAX_VALUE)
-                .addComponent(jLabel19, javax.swing.GroupLayout.PREFERRED_SIZE, 63, javax.swing.GroupLayout.PREFERRED_SIZE)
-                .addGap(189, 189, 189))
+                .addContainerGap(javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
+                .addComponent(totalbarangmasuk, javax.swing.GroupLayout.PREFERRED_SIZE, 105, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addGap(147, 147, 147))
         );
         jPanel15Layout.setVerticalGroup(
             jPanel15Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
@@ -708,15 +919,19 @@ public class databarang extends javax.swing.JFrame {
                 .addContainerGap()
                 .addComponent(jLabel18)
                 .addGap(29, 29, 29)
-                .addComponent(jLabel19)
+                .addComponent(totalbarangmasuk)
                 .addContainerGap(66, Short.MAX_VALUE))
         );
 
         jPanel17.setBackground(new java.awt.Color(255, 255, 255));
         jPanel17.setBorder(javax.swing.BorderFactory.createLineBorder(new java.awt.Color(153, 153, 153), 2));
 
-        jLabel21.setFont(new java.awt.Font("Segoe UI Semibold", 0, 13)); // NOI18N
-        jLabel21.setText("Barang yang paling sering keluar");
+        topbarang_txt.setFont(new java.awt.Font("Segoe UI Semibold", 0, 13)); // NOI18N
+        topbarang_txt.setText("Barang yang paling sering keluar");
+
+        topbarang.setColumns(20);
+        topbarang.setRows(5);
+        jScrollPane1.setViewportView(topbarang);
 
         javax.swing.GroupLayout jPanel17Layout = new javax.swing.GroupLayout(jPanel17);
         jPanel17.setLayout(jPanel17Layout);
@@ -724,15 +939,21 @@ public class databarang extends javax.swing.JFrame {
             jPanel17Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(jPanel17Layout.createSequentialGroup()
                 .addGap(16, 16, 16)
-                .addComponent(jLabel21)
-                .addContainerGap(javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE))
+                .addGroup(jPanel17Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
+                    .addGroup(jPanel17Layout.createSequentialGroup()
+                        .addComponent(topbarang_txt)
+                        .addGap(0, 761, Short.MAX_VALUE))
+                    .addComponent(jScrollPane1))
+                .addContainerGap())
         );
         jPanel17Layout.setVerticalGroup(
             jPanel17Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(jPanel17Layout.createSequentialGroup()
                 .addContainerGap()
-                .addComponent(jLabel21)
-                .addContainerGap(138, Short.MAX_VALUE))
+                .addComponent(topbarang_txt)
+                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
+                .addComponent(jScrollPane1, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addContainerGap(20, Short.MAX_VALUE))
         );
 
         javax.swing.GroupLayout jPanel11Layout = new javax.swing.GroupLayout(jPanel11);
@@ -748,9 +969,7 @@ public class databarang extends javax.swing.JFrame {
                             .addGroup(jPanel11Layout.createSequentialGroup()
                                 .addComponent(jLabel16, javax.swing.GroupLayout.PREFERRED_SIZE, 58, javax.swing.GroupLayout.PREFERRED_SIZE)
                                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                                .addComponent(jComboBox1, javax.swing.GroupLayout.PREFERRED_SIZE, 103, javax.swing.GroupLayout.PREFERRED_SIZE)
-                                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.UNRELATED)
-                                .addComponent(jButton1, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE))
+                                .addComponent(periode, javax.swing.GroupLayout.PREFERRED_SIZE, 103, javax.swing.GroupLayout.PREFERRED_SIZE))
                             .addGroup(jPanel11Layout.createSequentialGroup()
                                 .addComponent(jPanel12, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
                                 .addGap(18, 18, 18)
@@ -768,38 +987,28 @@ public class databarang extends javax.swing.JFrame {
                 .addGap(18, 18, 18)
                 .addGroup(jPanel11Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
                     .addComponent(jLabel16)
-                    .addComponent(jComboBox1, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE)
-                    .addComponent(jButton1, javax.swing.GroupLayout.PREFERRED_SIZE, 31, javax.swing.GroupLayout.PREFERRED_SIZE))
-                .addGap(26, 26, 26)
+                    .addComponent(periode, javax.swing.GroupLayout.PREFERRED_SIZE, 30, javax.swing.GroupLayout.PREFERRED_SIZE))
+                .addGap(27, 27, 27)
                 .addGroup(jPanel11Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING, false)
                     .addComponent(jPanel15, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
                     .addComponent(jPanel12, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE))
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.UNRELATED)
                 .addComponent(jPanel17, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
-                .addContainerGap(66, Short.MAX_VALUE))
+                .addContainerGap(50, Short.MAX_VALUE))
         );
 
         jPanel16.setBackground(new java.awt.Color(0, 84, 84));
         jPanel16.setBorder(javax.swing.BorderFactory.createLineBorder(new java.awt.Color(153, 153, 153), 2));
 
-        jTextField12.setFont(new java.awt.Font("Monospaced", 1, 12)); // NOI18N
-        jTextField12.setText("Total Nilai Inventaris :");
-
         javax.swing.GroupLayout jPanel16Layout = new javax.swing.GroupLayout(jPanel16);
         jPanel16.setLayout(jPanel16Layout);
         jPanel16Layout.setHorizontalGroup(
             jPanel16Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
-            .addGroup(javax.swing.GroupLayout.Alignment.TRAILING, jPanel16Layout.createSequentialGroup()
-                .addContainerGap(474, Short.MAX_VALUE)
-                .addComponent(jTextField12, javax.swing.GroupLayout.PREFERRED_SIZE, 450, javax.swing.GroupLayout.PREFERRED_SIZE)
-                .addGap(57, 57, 57))
+            .addGap(0, 981, Short.MAX_VALUE)
         );
         jPanel16Layout.setVerticalGroup(
             jPanel16Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
-            .addGroup(javax.swing.GroupLayout.Alignment.TRAILING, jPanel16Layout.createSequentialGroup()
-                .addContainerGap(26, Short.MAX_VALUE)
-                .addComponent(jTextField12, javax.swing.GroupLayout.PREFERRED_SIZE, 35, javax.swing.GroupLayout.PREFERRED_SIZE)
-                .addGap(24, 24, 24))
+            .addGap(0, 439, Short.MAX_VALUE)
         );
 
         javax.swing.GroupLayout jPanel4Layout = new javax.swing.GroupLayout(jPanel4);
@@ -812,7 +1021,7 @@ public class databarang extends javax.swing.JFrame {
                     .addComponent(jPanel11, javax.swing.GroupLayout.Alignment.TRAILING, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
                     .addGroup(jPanel4Layout.createSequentialGroup()
                         .addComponent(jPanel16, javax.swing.GroupLayout.PREFERRED_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.PREFERRED_SIZE)
-                        .addGap(0, 5, Short.MAX_VALUE))))
+                        .addGap(0, 30, Short.MAX_VALUE))))
         );
         jPanel4Layout.setVerticalGroup(
             jPanel4Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
@@ -846,20 +1055,45 @@ public class databarang extends javax.swing.JFrame {
         pack();
     }// </editor-fold>//GEN-END:initComponents
 
-    private void jButton1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jButton1ActionPerformed
+    private void formpilihbarangActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_formpilihbarangActionPerformed
         // TODO add your handling code here:
-    }//GEN-LAST:event_jButton1ActionPerformed
+    }//GEN-LAST:event_formpilihbarangActionPerformed
 
-    private void jComboBox3ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jComboBox3ActionPerformed
+    private void formjenistransaksiActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_formjenistransaksiActionPerformed
         // TODO add your handling code here:
-    }//GEN-LAST:event_jComboBox3ActionPerformed
-
-    private void jComboBox2ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jComboBox2ActionPerformed
-        // TODO add your handling code here:
-    }//GEN-LAST:event_jComboBox2ActionPerformed
+    }//GEN-LAST:event_formjenistransaksiActionPerformed
 
     private void jButton7ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jButton7ActionPerformed
         // TODO add your handling code here:
+        // 1. Ambil teks yang Anda paste ke formkodebarang
+    String kode = formkodebarang.getText().trim(); // .trim() untuk menghapus spasi yang tak sengaja tersalin
+
+    // 2. Cek apakah TextField kosong atau tidak
+    if (kode.isEmpty()) {
+        javax.swing.JOptionPane.showMessageDialog(this, "Masukkan atau Paste Kode Barang terlebih dahulu!");
+        return;
+    }
+
+    // 3. Konfirmasi sebelum benar-benar menghapus
+    int konfirmasi = javax.swing.JOptionPane.showConfirmDialog(this, 
+            "Apakah Anda yakin ingin menghapus barang dengan kode: " + kode + "?", 
+            "Konfirmasi Hapus", javax.swing.JOptionPane.YES_NO_OPTION);
+
+    if (konfirmasi == javax.swing.JOptionPane.YES_OPTION) {
+        // 4. Panggil fungsi hapus dari class DataKeTable
+        DataKeTable dkt = new DataKeTable();
+        dkt.hapusData(kode);
+
+        // 5. Refresh tabel agar baris yang dihapus hilang dari layar
+        dkt.tampilkanData((javax.swing.table.DefaultTableModel) jTable2.getModel());
+
+        // 6. Bersihkan form setelah hapus
+        formkodebarang.setText("");
+        formnamabarang.setText("");
+        formjumlahstok.setText("");
+        formhargasatuan.setText("");
+        
+    }
     }//GEN-LAST:event_jButton7ActionPerformed
 
     private void formkodebarangActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_formkodebarangActionPerformed
@@ -897,6 +1131,110 @@ public class databarang extends javax.swing.JFrame {
         formhargasatuan.setText("");
     }//GEN-LAST:event_jButton5ActionPerformed
 
+    private void jScrollPane2MouseClicked(java.awt.event.MouseEvent evt) {//GEN-FIRST:event_jScrollPane2MouseClicked
+        // TODO add your handling code here:
+//        // 1. Dapatkan baris yang sedang diklik
+//    int baris = jTable2.getSelectedRow();
+//    
+//    // 2. Ambil data dari kolom indeks 0 (Kode Barang)
+//    // .toString() digunakan untuk memastikan data menjadi teks
+//    String kode = jTable2.getValueAt(baris, 0).toString();
+//    
+//    // 3. Set teks ke TextField Kode Barang di form sebelah kiri
+//    formkodebarang.setText(kode);
+        
+    }//GEN-LAST:event_jScrollPane2MouseClicked
+
+    private void jButton8ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jButton8ActionPerformed
+        // TODO add your handling code here:
+        formkodebarang.setText("");
+        formnamabarang.setText("");
+        formjumlahstok.setText("");
+        formhargasatuan.setText("");
+    }//GEN-LAST:event_jButton8ActionPerformed
+
+    private void jTable2MouseClicked(java.awt.event.MouseEvent evt) {//GEN-FIRST:event_jTable2MouseClicked
+        // TODO add your handling code here:
+        int baris = jTable2.getSelectedRow();
+    
+    // Pastikan ada baris yang terpilih
+    if (baris != -1) {
+        // 2. Ambil data dari kolom (0=Kode, 1=Nama, 2=Stok, 3=Harga)
+        String kode  = jTable2.getValueAt(baris, 0).toString();
+        String nama  = jTable2.getValueAt(baris, 1).toString();
+        String stok  = jTable2.getValueAt(baris, 2).toString();
+        String harga = jTable2.getValueAt(baris, 3).toString();
+        
+        
+        // 3. Set ke TextField
+        formkodebarang.setText(kode);
+        formnamabarang.setText(nama);
+        formjumlahstok.setText(stok);
+        formhargasatuan.setText(harga);
+    }
+    }//GEN-LAST:event_jTable2MouseClicked
+
+    private void jButton6ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jButton6ActionPerformed
+        // TODO add your handling code here:
+        try {
+        // 1. Ambil data terbaru dari Form Input
+        String kode = formkodebarang.getText();
+        String nama = formnamabarang.getText();
+        int stok = Integer.parseInt(formjumlahstok.getText());
+        java.math.BigDecimal harga = new java.math.BigDecimal(formhargasatuan.getText());
+
+        // 2. Panggil fungsi update dari class DataKeTable
+        DataKeTable dkt = new DataKeTable();
+        dkt.updateData(kode, nama, stok, harga);
+
+        // 3. REFRESH TABEL agar perubahan langsung terlihat di JTable
+        DefaultTableModel modelnya = (DefaultTableModel) jTable2.getModel();
+        dkt.tampilkanData(modelnya);
+
+        // 4. Bersihkan form (opsional)
+        formkodebarang.setText("");
+        formnamabarang.setText("");
+        formjumlahstok.setText("");
+        formhargasatuan.setText("");
+        
+    } catch (NumberFormatException e) {
+        JOptionPane.showMessageDialog(this, "Stok dan Harga harus berupa angka!");
+    }
+        
+        
+    }//GEN-LAST:event_jButton6ActionPerformed
+
+    private void periodeActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_periodeActionPerformed
+      String prd = periode.getSelectedItem().toString();
+    
+    // 2. Buat objek class database
+    DataKeTable dkt = new DataKeTable();
+    
+    // 3. Panggil fungsi dengan 4 parameter yang benar
+    // Pastikan 'topbarang_txt' adalah nama variabel JTextArea Anda
+    dkt.tampilkanLaporan(prd, totalbarangkeluar, totalbarangmasuk, topbarang);
+
+    }//GEN-LAST:event_periodeActionPerformed
+
+    private void simpantransaksiActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_simpantransaksiActionPerformed
+        // TODO add your handling code here:
+   String barang = formpilihbarang.getSelectedItem().toString();
+    String jenis = formjenistransaksi.getSelectedItem().toString();
+    int jumlah = Integer.parseInt(formjumlah.getText());
+    
+    // Konversi tanggal dari JDateChooser
+    SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
+    String tanggal = sdf.format(formtanggal.getDate());
+    String keterangan = formketerangan.getText();
+
+    DataKeTable dkt = new DataKeTable();
+    dkt.simpanTransaksi(barang, jenis, jumlah, tanggal, keterangan);
+    
+    // Refresh tabel riwayat dan tabel data barang
+    dkt.riwayattransaksi((DefaultTableModel) jTable1.getModel());
+    dkt.tampilkanData((DefaultTableModel) jTable2.getModel());
+    }//GEN-LAST:event_simpantransaksiActionPerformed
+
     /**
      * @param args the command line arguments
      */
@@ -924,19 +1262,18 @@ public class databarang extends javax.swing.JFrame {
 
     // Variables declaration - do not modify//GEN-BEGIN:variables
     private javax.swing.JTextField formhargasatuan;
+    private javax.swing.JComboBox<String> formjenistransaksi;
+    private javax.swing.JTextField formjumlah;
     private javax.swing.JTextField formjumlahstok;
+    private javax.swing.JTextField formketerangan;
     private javax.swing.JTextField formkodebarang;
     private javax.swing.JTextField formnamabarang;
-    private javax.swing.JButton jButton1;
-    private javax.swing.JButton jButton4;
+    private javax.swing.JComboBox<String> formpilihbarang;
+    private com.toedter.calendar.JDateChooser formtanggal;
     private javax.swing.JButton jButton5;
     private javax.swing.JButton jButton6;
     private javax.swing.JButton jButton7;
     private javax.swing.JButton jButton8;
-    private javax.swing.JComboBox<String> jComboBox1;
-    private javax.swing.JComboBox<String> jComboBox2;
-    private javax.swing.JComboBox<String> jComboBox3;
-    private com.toedter.calendar.JDateChooser jDateChooser1;
     private javax.swing.JLabel jLabel1;
     private javax.swing.JLabel jLabel10;
     private javax.swing.JLabel jLabel11;
@@ -947,10 +1284,7 @@ public class databarang extends javax.swing.JFrame {
     private javax.swing.JLabel jLabel16;
     private javax.swing.JLabel jLabel17;
     private javax.swing.JLabel jLabel18;
-    private javax.swing.JLabel jLabel19;
     private javax.swing.JLabel jLabel2;
-    private javax.swing.JLabel jLabel20;
-    private javax.swing.JLabel jLabel21;
     private javax.swing.JLabel jLabel3;
     private javax.swing.JLabel jLabel4;
     private javax.swing.JLabel jLabel5;
@@ -979,10 +1313,12 @@ public class databarang extends javax.swing.JFrame {
     private javax.swing.JTabbedPane jTabbedPane1;
     private javax.swing.JTable jTable1;
     private javax.swing.JTable jTable2;
-    private javax.swing.JTextField jTextField10;
-    private javax.swing.JTextField jTextField11;
-    private javax.swing.JTextField jTextField12;
-    private javax.swing.JTextField jTextField3;
-    private javax.swing.JTextField jTextField5;
+    private javax.swing.JComboBox<String> periode;
+    private javax.swing.JScrollPane riwayattransaksi;
+    private javax.swing.JButton simpantransaksi;
+    private javax.swing.JTextArea topbarang;
+    private javax.swing.JLabel topbarang_txt;
+    private javax.swing.JLabel totalbarangkeluar;
+    private javax.swing.JLabel totalbarangmasuk;
     // End of variables declaration//GEN-END:variables
 }
